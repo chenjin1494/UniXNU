@@ -54,11 +54,15 @@ small `ldid-adhoc.patch` required by this AMFI path. `signer-sources.json` pins
 its source and the static OpenSSL/libplist dependencies by commit and archive
 SHA-256. `signer.py` builds `/usr/lib/libunixnu-ldid.dylib`, an arm64e iOS
 library with only libSystem and libc++ dynamic dependencies that exports
-`unixnu_ldid_sign_bundle`. `ldid-library.cpp` runs ldid's `-Hsha256 -M -S` on
-a bundle, resets ldid's option state before each call, serializes calls and
-returns ldid's `exit()` as an error. The patch also memory-maps each signed
-file, which keeps large applications within installd's memory limit, and signs
-`Extensions/` ExtensionKit bundles as nested code, like `PlugIns/`. Build
+`unixnu_ldid_sign_bundle`. `build.py` also installs the plain Procursus
+command as `/usr/libexec/ldid` from the same pinned source and object files.
+The command accepts the standard options used by the FairPlay decoder,
+including `-e`, `-I<identifier>` and `-S[entitlements]`. `ldid-library.cpp`
+runs ldid's `-Hsha256 -M -S` on a bundle, resets ldid's option state before
+each call, serializes calls and returns ldid's `exit()` as an error. The patch
+also memory-maps each signed file, which keeps large applications within
+installd's memory limit, and signs `Extensions/` ExtensionKit bundles as
+nested code, like `PlugIns/`. Build
 downloads are cached; on-device signing is offline. Licenses accompany the
 runtime; the cache retains ldid objects and static libraries for relinking.
 See `LICENSE` and the pinned upstream sources.

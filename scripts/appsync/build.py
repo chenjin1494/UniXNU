@@ -89,6 +89,9 @@ def build(os_root, output, pagesize=None):
         # installd may not start processes: the signer is a library it loads.
         signing = signer.build(work / 'lib' / signer.LIBRARY)
         sign(work / 'lib' / signer.LIBRARY, 'org.unixnu.ldid', pagesize=ps)
+        shutil.copyfile(signing['tool'], work / 'libexec/ldid')
+        (work / 'libexec/ldid').chmod(0o755)
+        sign(work / 'libexec/ldid', 'org.unixnu.ldid', pagesize=ps)
         shutil.copytree(Path(signing['cache']) / 'licenses', work / 'libexec/appsync-licenses')
         run('xcrun', 'clang', *flags, ROOT / 'appinst.m', '-o', work / 'libexec/unixnu-appinst')
         entitlement_file = work / 'appinst-entitlements.plist'
@@ -114,7 +117,8 @@ def build(os_root, output, pagesize=None):
                 raise ValueError('OS entitlements or identifier changed: ' + source)
             originals[source] = dict(sha256=pin, entitlements_preserved=True)
         files = {}
-        for relative in ['lib/UniXNUAppSync.dylib', 'lib/' + signer.LIBRARY, 'libexec/unixnu-appinst', *patched]:
+        for relative in ['lib/UniXNUAppSync.dylib', 'lib/' + signer.LIBRARY, 'libexec/ldid',
+                         'libexec/unixnu-appinst', *patched]:
             path = work / relative
             files[relative] = dict(details(path), sha256=sha(path))
         system_executables = {}

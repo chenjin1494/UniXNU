@@ -4,6 +4,9 @@
 
 Builds by default (zero manual dependency arguments required):
   - lib/libunixnu_ios_auth_compat.dylib (arm64e iOS/iPadOS or host test slice)
+  - lib/libunixnu_fairplay_fp.dylib (arm64e iOS/iPadOS FairPlay install hooks)
+  - lib/libunixnu_fairplay_store.dylib (arm64e iOS/iPadOS App Store FairPlay download hooks)
+  - bin/unixnu-fpdec (FairPlay cryptid=1 offline decoder; MPL-2.0, see fairplay/)
   - bin/unixnu-anisetted (built from pinned MIT apple-auth + MbedTLS libmbedcrypto.a)
   - daemons/org.unixnu.anisetted.plist (default-on LaunchDaemon for 127.0.0.1:6969)
 
@@ -474,13 +477,131 @@ def main() -> None:
     shutil.copy2(plist_src, plist_dst)
     plist_dst.chmod(0o644)
 
+    (out / "bin").mkdir(parents=True, exist_ok=True)
+    fpdec = out / "bin/unixnu-fpdec"
+    subprocess.run(
+        [
+            "xcrun",
+            "--sdk",
+            sdk_name,
+            "clang",
+            "-target",
+            triple,
+            "-isysroot",
+            sdk,
+            "-Os",
+            "-fstack-protector-strong",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            str(ROOT / "fairplay"),
+            str(ROOT / "fairplay/redwood_fpdec.c"),
+            "-o",
+            str(fpdec),
+        ],
+        check=True,
+    )
+    fpdec.chmod(0o755)
+    fpdec_cdhash = codesign_and_hash(fpdec, "org.unixnu.fpdec", args.pagesize)
+
+    fairplay_fp_cdhash = None
+    fairplay_store_cdhash = None
+    if args.target != "host":
+        fairplay_fp = out / "lib/libunixnu_fairplay_fp.dylib"
+        subprocess.run(
+            [
+                "xcrun",
+                "--sdk",
+                sdk_name,
+                "clang",
+                "-target",
+                triple,
+                "-isysroot",
+                sdk,
+                "-dynamiclib",
+                "-install_name",
+                "/usr/lib/libunixnu_fairplay_fp.dylib",
+                "-Os",
+                "-fstack-protector-strong",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wno-unused-function",
+                "-Wl,-not_for_dyld_shared_cache",
+                "-Wl,-no_warn_inits",
+                "-I",
+                str(ROOT / "fairplay"),
+                str(ROOT / "fairplay/inject_fp26.c"),
+                "-lobjc",
+                "-o",
+                str(fairplay_fp),
+            ],
+            check=True,
+        )
+        fairplay_fp_cdhash = codesign_and_hash(
+            fairplay_fp, "org.unixnu.fairplay-fp", args.pagesize
+        )
+
+        fairplay_store = out / "lib/libunixnu_fairplay_store.dylib"
+        subprocess.run(
+            [
+                "xcrun",
+                "--sdk",
+                sdk_name,
+                "clang",
+                "-target",
+                triple,
+                "-isysroot",
+                sdk,
+                "-dynamiclib",
+                "-install_name",
+                "/usr/lib/libunixnu_fairplay_store.dylib",
+                "-Os",
+                "-fobjc-arc",
+                "-fblocks",
+                "-fstack-protector-strong",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wno-deprecated-declarations",
+                "-Wno-unused-function",
+                "-Wl,-not_for_dyld_shared_cache",
+                "-Wl,-no_warn_inits",
+                "-I",
+                str(ROOT / "fairplay"),
+                "-I",
+                str(ROOT / "anisetted"),
+                str(ROOT / "fairplay/inject_store26.m"),
+                "-framework",
+                "Foundation",
+                "-framework",
+                "CoreFoundation",
+                "-framework",
+                "Security",
+                "-lMobileGestalt",
+                "-o",
+                str(fairplay_store),
+            ],
+            check=True,
+        )
+        fairplay_store_cdhash = codesign_and_hash(
+            fairplay_store, "org.unixnu.fairplay-store", args.pagesize
+        )
+
     files = {
         "lib/libunixnu_ios_auth_compat.dylib": sha256_file(dylib),
         "daemons/org.unixnu.anisetted.plist": sha256_file(plist_dst),
+        "bin/unixnu-fpdec": sha256_file(fpdec),
     }
+    if fairplay_fp_cdhash is not None:
+        files["lib/libunixnu_fairplay_fp.dylib"] = sha256_file(fairplay_fp)
+    if fairplay_store_cdhash is not None:
+        files["lib/libunixnu_fairplay_store.dylib"] = sha256_file(fairplay_store)
     directories = {
         "lib": "lib",
         "daemons": "daemons",
+        "bin": "bin",
     }
     anisetted_cdhash = None
     anisetted_entitlements: dict[str, object] = {}
@@ -576,6 +697,9 @@ def main() -> None:
         "target": args.target,
         "page_size": args.pagesize,
         "cdhash": dylib_cdhash,
+        "fpdec_cdhash": fpdec_cdhash,
+        "fairplay_fp_cdhash": fairplay_fp_cdhash,
+        "fairplay_store_cdhash": fairplay_store_cdhash,
         "anisetted_cdhash": anisetted_cdhash,
         "entitlements": {"bin/unixnu-anisetted": anisetted_entitlements} if anisetted_cdhash else {},
         "deps": {

@@ -74,7 +74,9 @@ Unsigned, fakesigned and expired packages are handled on device. The installatio
 hook first uses the original validator; on rejection, it repairs signatures in
 the installation copy with the bundled ldid library, which runs inside installd,
 preserves entitlements, regenerates resource seals and removes stale
-provisioning profiles, then validates again. The original IPA is retained.
+provisioning profiles, then validates again. The original IPA is retained. The
+runtime also installs the same pinned Procursus ldid build as
+`/usr/libexec/ldid` for tools that inspect or sign a standalone Mach-O.
 
 The installation hook selects the native ad-hoc path, disables the requirement
 for a preloaded trust hash and online authorization, and skips provisioning

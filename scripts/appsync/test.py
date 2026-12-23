@@ -135,6 +135,26 @@ def signing_tests(work):
     build.run(harness, base, 'valid')
     assert original == build.sha(base / 'Main')
 
+    # The FairPlay decoder extracts entitlements and re-signs a temporary Mach-O
+    # with the attached-flag forms of -I and -S, or with a bare -S.
+    dumped = build.run(signing_tool, '-e', base / 'Main', capture=True).stdout
+    assert '<plist' in dumped and 'get-task-allow' in dumped
+    ldid_entitlements = work / 'ldid-entitlements.plist'
+    ldid_entitlements.write_text(dumped)
+    ldid_signed = work / 'LdidCommand'
+    shutil.copyfile(base / 'Main', ldid_signed)
+    build.run(signing_tool, '-Iorg.unixnu.ldidfixture', '-S' + str(ldid_entitlements), ldid_signed)
+    build.run('codesign', '--verify', '--strict', ldid_signed)
+    assert build.details(ldid_signed)['identifier'] == 'org.unixnu.ldidfixture'
+    assert build.entitlements(ldid_signed) == entitlements
+    ldid_unsigned = work / 'LdidCommandUnsigned'
+    shutil.copyfile(base / 'Main', ldid_unsigned)
+    build.run('codesign', '--remove-signature', ldid_unsigned)
+    build.run(signing_tool, '-Iorg.unixnu.ldidunsigned', '-S', ldid_unsigned)
+    build.run('codesign', '--verify', '--strict', ldid_unsigned)
+    assert build.details(ldid_unsigned)['identifier'] == 'org.unixnu.ldidunsigned'
+    assert build.entitlements(ldid_unsigned) == {}
+
     unsigned = work / 'Unsigned.app'
     shutil.copytree(base, unsigned)
     for name in binaries:
@@ -190,6 +210,9 @@ def signing_tests(work):
         build.run('codesign', '--verify', '--strict', '-a', arch, universal / 'Main')
 
     openssl = '/opt/homebrew/opt/openssl@3/bin/openssl'
+    if not Path(openssl).is_file():
+        openssl = shutil.which('openssl')
+    assert openssl and Path(openssl).is_file(), 'an OpenSSL 3 command is required'
     for name, days in [('FakeIdentity', '365'), ('Expired', '-1')]:
         key, request, certificate, identity = (work / (name + suffix) for suffix in ('.key', '.csr', '.crt', '.p12'))
         build.run(openssl, 'req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', request,

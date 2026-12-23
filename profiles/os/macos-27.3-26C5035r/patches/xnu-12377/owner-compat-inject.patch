@@ -20,6 +20,12 @@ On iOS / iPadOS (!XNU_TARGET_OS_OSX):
     appleaccountd, Preferences, ind, familycircled, cdpd, cloudd, bird,
     cloudphotod, photolibraryd, dataaccessd, calaccessd, com.apple.sbd,
     ProtectedCloudKeySyncing, apsd) -> /usr/lib/libunixnu_ios_auth_compat.dylib
+  - ios-fairplay-compat=1 (default; 0 disables):
+    installd, installcoordinationd, fileproviderd, and
+    com.apple.MobileInstallationHelperService ->
+    /usr/lib/libunixnu_fairplay_fp.dylib;
+    AppStore, appstored, amsaccountsd, amsengagementd, jetpackassetd,
+    storekitd, and itunesstored -> /usr/lib/libunixnu_fairplay_store.dylib
 
 exec_extract_strings appends DYLD_INSERT_LIBRARIES=<dylib> only when the
 executable matches an enabled rule, DYLD_INSERT_LIBRARIES is not already set,
@@ -34,7 +40,7 @@ nx789j-hakios-ios26 Apple ID / iCloud / APNs daemon rules.
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -6898,5 +6898,130 @@ exec_extract_strings(struct image_params *imgp)
+@@ -6898,5 +6898,178 @@ exec_extract_strings(struct image_params *imgp)
  	}
  
 +	/*
@@ -129,6 +135,54 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +			}
 +			break;
 +		}
++		static const char kIosFairPlayArg[] __attribute__((section("__DATA_CONST,__const"))) = "ios-fairplay-compat";
++		static const char kIosFairPlayFpInsert[] __attribute__((section("__DATA_CONST,__const"))) =
++		    "DYLD_INSERT_LIBRARIES=/usr/lib/libunixnu_fairplay_fp.dylib";
++		static const char kIosFairPlayStoreInsert[] __attribute__((section("__DATA_CONST,__const"))) =
++		    "DYLD_INSERT_LIBRARIES=/usr/lib/libunixnu_fairplay_store.dylib";
++		static const char *const kIosFairPlayFpNames[] = {
++			"installd",
++			"installcoordinationd",
++			"fileproviderd",
++			"com.apple.MobileInstallationHelperService",
++		};
++		static const char *const kIosFairPlayStoreNames[] = {
++			"AppStore",
++			"appstored",
++			"amsaccountsd",
++			"amsengagementd",
++			"jetpackassetd",
++			"storekitd",
++			"itunesstored",
++		};
++		static int ios_fairplay_enabled = -1;
++		const char *fairplay_insert = NULL;
++		for (size_t i = 0; i < sizeof(kIosFairPlayStoreNames) / sizeof(kIosFairPlayStoreNames[0]); i++) {
++			if (strcmp(base, kIosFairPlayStoreNames[i]) == 0) {
++				fairplay_insert = kIosFairPlayStoreInsert;
++				break;
++			}
++		}
++		if (fairplay_insert == NULL) {
++			for (size_t i = 0; i < sizeof(kIosFairPlayFpNames) / sizeof(kIosFairPlayFpNames[0]); i++) {
++				if (strcmp(base, kIosFairPlayFpNames[i]) == 0) {
++					fairplay_insert = kIosFairPlayFpInsert;
++					break;
++				}
++			}
++		}
++		if (fairplay_insert != NULL) {
++			int enabled = __atomic_load_n(&ios_fairplay_enabled, __ATOMIC_RELAXED);
++			if (enabled < 0) {
++				int v = 1;
++				PE_parse_boot_argn(kIosFairPlayArg, &v, sizeof(v));
++				enabled = (v != 0) ? 1 : 0;
++				__atomic_store_n(&ios_fairplay_enabled, enabled, __ATOMIC_RELAXED);
++			}
++			if (enabled != 0) {
++				want_insert = fairplay_insert;
++			}
++		}
 +#endif /* XNU_TARGET_OS_OSX */
 +		if (want_insert != NULL) {
 +			const size_t key_len = sizeof("DYLD_INSERT_LIBRARIES=") - 1;
@@ -177,7 +231,7 @@ diff --git a/security/mac_base.c b/security/mac_base.c
  
  /*
   * define MB_DEBUG to display run-time debugging information
-@@ -1614,5 +1616,95 @@ __mac_syscall(proc_t p, struct __mac_syscall_args *uap, int *retv __unused)
+@@ -1614,5 +1616,126 @@ __mac_syscall(proc_t p, struct __mac_syscall_args *uap, int *retv __unused)
  	}
  
  done:
@@ -237,6 +291,21 @@ diff --git a/security/mac_base.c b/security/mac_base.c
 +			"com.apple.apsd",
 +		};
 +		static int ios_amfi_enabled = -1;
++		static const char kIosFairPlayArg[] __attribute__((section("__DATA_CONST,__const"))) = "ios-fairplay-compat";
++		static const char *const kIosFairPlayCsids[] = {
++			"com.apple.installd",
++			"com.apple.installcoordinationd",
++			"com.apple.fileproviderd",
++			"com.apple.MobileInstallationHelperService",
++			"com.apple.AppStore",
++			"com.apple.appstored",
++			"com.apple.amsaccountsd",
++			"com.apple.amsengagementd",
++			"com.apple.jetpackassetd",
++			"com.apple.storekitd",
++			"com.apple.itunesstored",
++		};
++		static int ios_fairplay_amfi_enabled = -1;
 +		struct cs_blob *blob = csproc_get_blob(p);
 +		const char *csid = blob != NULL ? csblob_get_identity(blob) : NULL;
 +		if (blob != NULL && csblob_get_platform_binary(blob) && csid != NULL) {
@@ -254,6 +323,22 @@ diff --git a/security/mac_base.c b/security/mac_base.c
 +				}
 +				allow = (enabled != 0);
 +				break;
++			}
++			if (!allow) {
++				for (size_t i = 0; i < sizeof(kIosFairPlayCsids) / sizeof(kIosFairPlayCsids[0]); i++) {
++					if (strcmp(csid, kIosFairPlayCsids[i]) != 0) {
++						continue;
++					}
++					int enabled = __atomic_load_n(&ios_fairplay_amfi_enabled, __ATOMIC_RELAXED);
++					if (enabled < 0) {
++						int v = 1;
++						PE_parse_boot_argn(kIosFairPlayArg, &v, sizeof(v));
++						enabled = (v != 0) ? 1 : 0;
++						__atomic_store_n(&ios_fairplay_amfi_enabled, enabled, __ATOMIC_RELAXED);
++					}
++					allow = (enabled != 0);
++					break;
++				}
 +			}
 +#endif /* XNU_TARGET_OS_OSX */
 +			if (allow) {

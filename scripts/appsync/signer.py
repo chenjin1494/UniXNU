@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Build the pinned ldid signer library and its static dependencies."""
+"""Build the pinned ldid signer library, command, and their static dependencies."""
 import argparse
 import concurrent.futures
 import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import tarfile
@@ -51,20 +52,28 @@ def build(output, host=False):
     cache.mkdir(parents=True, exist_ok=True)
     sdk_name = 'macosx' if host else 'iphoneos'
     sdk = subprocess.check_output(['xcrun', '--sdk', sdk_name, '--show-sdk-path'], text=True).strip()
-    target = 'arm64-apple-macos12.0' if host else 'arm64e-apple-ios27.0'
-    openssl_target = 'darwin64-arm64-cc' if host else 'unixnu-ios'
+    if host:
+        machine = platform.machine()
+        if machine not in ('arm64', 'x86_64'):
+            raise ValueError('unsupported host architecture: ' + machine)
+        target = machine + '-apple-macos12.0'
+        openssl_target = 'darwin64-' + machine + '-cc'
+    else:
+        target = 'arm64e-apple-ios27.0'
+        openssl_target = 'unixnu-ios'
     identity = dict(sources=SOURCES, builder=sha(__file__), wrapper=sha(ROOT / 'ldid-library.cpp'), sdk=sdk,
                     target=target, openssl_target=openssl_target, ldid_patch=sha(ROOT / 'ldid-adhoc.patch'),
                     compiler=subprocess.check_output(['xcrun', 'clang', '--version'], text=True))
     key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:16]
     destination = cache / key
     library, report = destination / LIBRARY, destination / 'build.json'
-    # Host builds also produce the plain ldid command for the test fixtures.
-    tool = destination / 'ldid-tool'
-    if (report.is_file() and library.is_file() and json.loads(report.read_text())['sha256'] == sha(library) and
-            (not host or tool.is_file())):
+    # The same command is installed on-device and used by the test fixtures.
+    tool = destination / ('ldid-tool' if host else 'ldid')
+    cached = json.loads(report.read_text()) if report.is_file() else {}
+    if (library.is_file() and cached.get('sha256') == sha(library) and
+            Path(cached.get('tool', '')).is_file()):
         install(library, output)
-        return json.loads(report.read_text())
+        return cached
     archives = cache / 'sources'
     archives.mkdir(exist_ok=True)
 
@@ -142,16 +151,16 @@ def build(output, host=False):
             raise ValueError('signer library exports more than ' + EXPORT + ': ' + ' '.join(exported))
         shutil.copyfile(work / LIBRARY, library)
         library.chmod(0o755)
-        if host:
-            run('xcrun', 'clang++', *flags, '-std=c++11', '-DLDID_VERSION="UniXNU-af86971"',
-                '-I', ldid, '-I', crypto / 'include', '-I', plist / 'include',
-                '-c', ldid / 'ldid.cpp', '-o', work / 'ldid.o')
-            run('xcrun', 'clang++', *flags, work / 'ldid.o', crypto / 'libcrypto.a', work / 'libplist.a',
-                '-o', tool)
-            tool.chmod(0o755)
+        run('xcrun', 'clang++', *flags, '-std=c++11', '-DLDID_VERSION="UniXNU-af86971"',
+            '-I', ldid, '-I', crypto / 'include', '-I', plist / 'include',
+            '-c', ldid / 'ldid.cpp', '-o', work / 'ldid.o')
+        run('xcrun', 'clang++', *flags, work / 'ldid.o', crypto / 'libcrypto.a', work / 'libplist.a',
+            '-o', tool)
+        tool.chmod(0o755)
         # Keep relinkable objects for the statically linked LGPL dependency.
         shutil.copyfile(work / 'libplist.a', destination / 'libplist.a')
         shutil.copyfile(work / 'ldid-library.o', destination / 'ldid-library.o')
+        shutil.copyfile(work / 'ldid.o', destination / 'ldid.o')
         shutil.copyfile(crypto / 'libcrypto.a', destination / 'libcrypto.a')
         licenses = destination / 'licenses'
         licenses.mkdir(exist_ok=True)
@@ -161,9 +170,8 @@ def build(output, host=False):
                 source = sources[name] / filename
                 if source.is_file():
                     shutil.copyfile(source, licenses / (name + '-' + filename))
-        record = dict(identity, sha256=sha(library), library=INSTALL_NAME, export=EXPORT, cache=str(destination))
-        if host:
-            record['tool'] = str(tool)
+        record = dict(identity, sha256=sha(library), library=INSTALL_NAME, export=EXPORT, cache=str(destination),
+                      tool=str(tool))
         report.write_text(json.dumps(record, indent=2) + '\n')
     install(library, output)
     return record

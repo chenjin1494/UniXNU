@@ -95,7 +95,7 @@ protocol, limits and thermal policy.
 
 ### PD, PPS, MiPPS and `smart_chg` bypass on sheng {#sheng-charging}
 
-Sheng uses the DSP battery manager for PD/PPS contracts, charge pumps, current limits, and thermal regulation. `package/ShengChargeAuth.c` authenticates both gauges with HMAC-SHA256, then authenticates a Xiaomi adapter advertising SVID `0x2717` and a valid PDO2. The USB request changes the data role to host. Authentication runs once per attachment through the battery manager's serialized request queue. When the OS or user enables charge limiting (battery health bypass), `smart_chg` bypass instructs the PMIC/DSP to power the system directly from the adapter without overcharging the pack.
+Sheng uses the DSP battery manager for PD/PPS contracts, charge pumps, current limits, and thermal regulation. `package/ShengChargeAuth.c` authenticates both gauges with HMAC-SHA256, then authenticates a Xiaomi adapter advertising SVID `0x2717` and a valid PDO2. The driver checks PDO2 before requesting the host data role and reading SVID. The battery manager serializes requests. A non-DRP adapter can continue through direct VDM in automatic mode. It must still pass the same authentication. When the OS or user enables charge limiting (battery health bypass), `smart_chg` bypass instructs the PMIC/DSP to power the system directly from the adapter without overcharging the pack.
 
 The Linux tool uses the same C state machine through the Xiaomi `qcom-battery` sysfs interface. Run from the sheng device checkout on its matching Linux kernel with Python 3, a C compiler and C headers:
 
@@ -105,6 +105,14 @@ sudo python3 scripts/charge-sheng-linux.py --authenticate --out charge-auth.json
 ```
 
 The captures include adapter identity, authentication state, PD/PPS properties, both charge pumps and battery measurements. Compare them with macOS `log-power=1` charger rows using the same charger, cable, battery level and temperature. Host protocol checks cover authentication and attachment changes; negotiated charging power requires the physical adapter measurement.
+
+### Verifying charge on sheng
+
+On the local iPadOS 27 charging build, compare a sequence of distinct battery-manager cycles. Record input voltage and current separately from signed battery current (positive into the pack), raw capacity and state of charge. A plug icon or a negotiated PD contract alone cannot establish net charge. Three valid non-positive battery samples suppress the charging flag. Recheck the same cable after reconnecting and compare a powered USB port with a wall charger. The DSP retains its voltage, current and thermal protections.
+
+The iPadOS candidate checks two complete, unambiguous pairs of gauge readings against the independent battery percentage. It selects the 7.3.4 or OS1.0.1.0 property layout. This is a heuristic. Unknown layouts use standard battery data and leave board charging writes to firmware. Only the 7.3.4 profile enables the known smart charging property. The keyboard property follows the selected layout.
+
+The default UCSI reset waits 250–1500 ms for initial sampling. The host holds new authentication at 44 °C and stops its active exchange at 45.5 °C, releasing the latch at 41 °C. The DSP controls the active power contract. Below 95%, 180 seconds of little progress at low current or 360 seconds without significant progress suppress the charging indication. Check the same-boot numeric history after switching from a wall charger back to USB. Run `python3 scripts/check-charge-policy-host.py --cc clang` in the board checkout for offline coverage.
 
 ### Sheng Linux charge reader
 

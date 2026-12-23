@@ -182,6 +182,8 @@ class Hybrid16KAndCoreTests(unittest.TestCase):
             self.assertEqual(report['page_size'], 16384)
             self.assertIn('lib/libunixnu_ios_auth_compat.dylib', report['files'])
             self.assertIn('daemons/org.unixnu.anisetted.plist', report['files'])
+            self.assertIn('bin/unixnu-fpdec', report['files'])
+            self.assertIn('fpdec_cdhash', report)
 
 
 if __name__ == '__main__':

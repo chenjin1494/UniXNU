@@ -70,7 +70,8 @@ FrontBoard 启动处理机制应用于所有用户应用包。没有应用名单
 
 无签名、伪签名和证书过期的包均在设备端处理。安装 hook 先调用原始验证器；
 验证拒绝时，用在 installd 进程内运行的内置 ldid 库在安装副本中自动修复签名，保留 entitlements，重建资源封套、
-移除过期 provisioning profile，再次验证。原始 IPA 保持不变。
+移除过期 provisioning profile，再次验证。原始 IPA 保持不变。运行环境还将同一份固定的
+Procursus ldid 构建为 `/usr/libexec/ldid`，供需要检查或签名独立 Mach-O 的工具使用。
 
 安装 hook 启用原生 ad-hoc 路径，关闭预加载 trust cache 哈希和在线授权要求，
 并跳过 provisioning profile ID 验证。FrontBoard 信任用户应用包。范围按位置判断：
